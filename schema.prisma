@@ -1,0 +1,797 @@
+// ============================================
+// PRISMA SCHEMA - Digital Marketplace
+// ============================================
+// Database: PostgreSQL
+// ORM: Prisma
+// Features: Full relational integrity, indexes, enums
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum ProductType {
+  IMAGE               // Single image
+  IMAGE_BUNDLE        // Image + Prompt
+  PDF                 // PDF document
+  ZIP                 // Zipped files
+  VIDEO               // Video content
+  COURSE              // Course content
+  WEBSITE_TEMPLATE    // Website template
+  BLUEPRINT           // Design blueprint
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+  OUT_OF_STOCK
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+enum PaymentProvider {
+  RAZORPAY
+  STRIPE
+  MANUAL
+}
+
+enum DownloadStatus {
+  AVAILABLE
+  EXPIRED
+  REVOKED
+}
+
+enum LicenseType {
+  PERSONAL
+  COMMERCIAL
+  EXTENDED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FLAGGED
+}
+
+enum BlogPostStatus {
+  DRAFT
+  PUBLISHED
+  SCHEDULED
+  ARCHIVED
+}
+
+// ============================================
+// USER MODEL
+// ============================================
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  emailVerified     DateTime?
+  name              String?
+  image             String?
+  hashedPassword    String?
+  role              UserRole  @default(USER)
+  
+  // Profile
+  bio               String?
+  website           String?
+  location          String?
+  phone             String?
+  
+  // Preferences
+  newsletter        Boolean   @default(false)
+  currency          String    @default("USD")
+  language          String    @default("en")
+  
+  // Timestamps
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  lastLoginAt       DateTime?
+  
+  // Relations
+  accounts          Account[]
+  sessions          Session[]
+  orders            Order[]
+  reviews           Review[]
+  downloads         Download[]
+  cart              CartItem[]
+  wishlist          WishlistItem[]
+  
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+// ============================================
+// NEXTAUTH MODELS
+// ============================================
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================
+// CATEGORY MODEL
+// ============================================
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?  @db.Text
+  image       String?
+  
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+  
+  // Hierarchy
+  parentId    String?
+  parent      Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  
+  // Display
+  order       Int        @default(0)
+  isActive    Boolean    @default(true)
+  isFeatured  Boolean    @default(false)
+  
+  // Timestamps
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  
+  // Relations
+  products    Product[]
+  blogPosts   BlogPost[]
+  
+  @@index([slug])
+  @@index([parentId])
+  @@index([isActive])
+  @@map("categories")
+}
+
+// ============================================
+// PRODUCT MODEL
+// ============================================
+
+model Product {
+  id          String        @id @default(cuid())
+  title       String
+  slug        String        @unique
+  description String        @db.Text
+  shortDesc   String?
+  
+  // Type & Status
+  type        ProductType
+  status      ProductStatus @default(DRAFT)
+  
+  // Pricing
+  price       Decimal       @db.Decimal(10, 2)
+  compareAtPrice Decimal?   @db.Decimal(10, 2)
+  currency    String        @default("USD")
+  
+  // Files
+  previewImage        String    // Watermarked preview
+  previewImageMobile  String?   // Mobile preview
+  fullImage           String?   // Full quality (after purchase)
+  fullImageMobile     String?   // Full mobile version
+  
+  // Additional files (for bundles, PDFs, ZIPs, etc.)
+  files       ProductFile[]
+  
+  // Prompt data (for AI-generated content)
+  prompt          String?   @db.Text
+  promptPreview   String?   @db.Text  // Partial prompt shown in preview
+  modelUsed       String?   // AI model used
+  
+  // Technical details
+  resolution      String?   // e.g., "3840x2160"
+  fileSize        String?   // e.g., "12.5 MB"
+  fileFormat      String?   // e.g., "PNG, JPG"
+  aspectRatio     String?   // e.g., "16:9"
+  colorSpace      String?   // e.g., "sRGB"
+  
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+  keywords        String[]
+  
+  // Relations
+  categoryId      String
+  category        Category  @relation(fields: [categoryId], references: [id])
+  
+  // Stats
+  viewCount       Int       @default(0)
+  downloadCount   Int       @default(0)
+  purchaseCount   Int       @default(0)
+  averageRating   Float     @default(0)
+  reviewCount     Int       @default(0)
+  
+  // Display
+  isFeatured      Boolean   @default(false)
+  isNew           Boolean   @default(true)
+  isBestseller    Boolean   @default(false)
+  order           Int       @default(0)
+  
+  // Timestamps
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  publishedAt     DateTime?
+  
+  // Relations
+  orderItems      OrderItem[]
+  reviews         Review[]
+  downloads       Download[]
+  cartItems       CartItem[]
+  wishlistItems   WishlistItem[]
+  tags            ProductTag[]
+  
+  @@index([slug])
+  @@index([categoryId])
+  @@index([status])
+  @@index([type])
+  @@index([isFeatured])
+  @@index([createdAt])
+  @@index([purchaseCount])
+  @@index([averageRating])
+  @@map("products")
+}
+
+// ============================================
+// PRODUCT FILE MODEL (For multiple files per product)
+// ============================================
+
+model ProductFile {
+  id          String   @id @default(cuid())
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  fileName    String
+  fileUrl     String
+  fileType    String   // image, pdf, zip, video, etc.
+  fileSize    String
+  resolution  String?
+  label       String?  // "Desktop", "Mobile", "Source", etc.
+  order       Int      @default(0)
+  
+  createdAt   DateTime @default(now())
+  
+  @@index([productId])
+  @@map("product_files")
+}
+
+// ============================================
+// TAG MODEL
+// ============================================
+
+model Tag {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  slug      String       @unique
+  
+  products  ProductTag[]
+  blogPosts BlogPostTag[]
+  
+  createdAt DateTime     @default(now())
+  
+  @@index([slug])
+  @@map("tags")
+}
+
+model ProductTag {
+  productId String
+  tagId     String
+  
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  
+  @@id([productId, tagId])
+  @@map("product_tags")
+}
+
+// ============================================
+// CART MODEL
+// ============================================
+
+model CartItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  
+  quantity  Int      @default(1)
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@unique([userId, productId])
+  @@index([userId])
+  @@map("cart_items")
+}
+
+// ============================================
+// WISHLIST MODEL
+// ============================================
+
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@unique([userId, productId])
+  @@index([userId])
+  @@map("wishlist_items")
+}
+
+// ============================================
+// ORDER MODEL
+// ============================================
+
+model Order {
+  id              String        @id @default(cuid())
+  orderNumber     String        @unique
+  
+  // User
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  
+  // Amounts
+  subtotal        Decimal       @db.Decimal(10, 2)
+  tax             Decimal       @default(0) @db.Decimal(10, 2)
+  discount        Decimal       @default(0) @db.Decimal(10, 2)
+  total           Decimal       @db.Decimal(10, 2)
+  currency        String        @default("USD")
+  
+  // Status
+  status          OrderStatus   @default(PENDING)
+  paymentStatus   PaymentStatus @default(PENDING)
+  
+  // Customer details
+  email           String
+  firstName       String?
+  lastName        String?
+  
+  // Billing address
+  billingAddress  String?
+  billingCity     String?
+  billingState    String?
+  billingZip      String?
+  billingCountry  String?
+  
+  // Metadata
+  ipAddress       String?
+  userAgent       String?
+  
+  // Timestamps
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  paidAt          DateTime?
+  completedAt     DateTime?
+  
+  // Relations
+  orderItems      OrderItem[]
+  payment         Payment?
+  
+  @@index([userId])
+  @@index([orderNumber])
+  @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+// ============================================
+// ORDER ITEM MODEL
+// ============================================
+
+model OrderItem {
+  id          String   @id @default(cuid())
+  orderId     String
+  productId   String
+  
+  // Product snapshot (in case product changes/deleted)
+  productTitle    String
+  productType     ProductType
+  price           Decimal  @db.Decimal(10, 2)
+  quantity        Int      @default(1)
+  
+  // Relations
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [productId], references: [id])
+  
+  createdAt   DateTime @default(now())
+  
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+// ============================================
+// PAYMENT MODEL
+// ============================================
+
+model Payment {
+  id                  String          @id @default(cuid())
+  orderId             String          @unique
+  order               Order           @relation(fields: [orderId], references: [id])
+  
+  // Payment details
+  provider            PaymentProvider
+  status              PaymentStatus   @default(PENDING)
+  amount              Decimal         @db.Decimal(10, 2)
+  currency            String          @default("USD")
+  
+  // Provider-specific IDs
+  providerOrderId     String?         // Razorpay order_id or Stripe payment_intent_id
+  providerPaymentId   String?         // Razorpay payment_id or Stripe charge_id
+  providerSignature   String?         // For verification
+  
+  // Payment method
+  paymentMethod       String?         // card, upi, netbanking, etc.
+  last4               String?         // Last 4 digits of card
+  brand               String?         // visa, mastercard, etc.
+  
+  // Transaction
+  transactionId       String?
+  receiptUrl          String?
+  
+  // Failure details
+  failureReason       String?
+  failureCode         String?
+  
+  // Refund
+  refundedAmount      Decimal?        @db.Decimal(10, 2)
+  refundedAt          DateTime?
+  refundReason        String?
+  
+  // Timestamps
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  paidAt              DateTime?
+  
+  @@index([orderId])
+  @@index([provider])
+  @@index([status])
+  @@index([providerOrderId])
+  @@index([providerPaymentId])
+  @@map("payments")
+}
+
+// ============================================
+// DOWNLOAD MODEL
+// ============================================
+
+model Download {
+  id              String         @id @default(cuid())
+  userId          String
+  productId       String
+  orderId         String?
+  
+  // Download details
+  downloadUrl     String
+  expiresAt       DateTime
+  status          DownloadStatus @default(AVAILABLE)
+  
+  // Tracking
+  downloadCount   Int            @default(0)
+  lastDownloadAt  DateTime?
+  ipAddress       String?
+  userAgent       String?
+  
+  // Relations
+  user            User           @relation(fields: [userId], references: [id])
+  product         Product        @relation(fields: [productId], references: [id])
+  
+  // Timestamps
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  
+  @@index([userId])
+  @@index([productId])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("downloads")
+}
+
+// ============================================
+// REVIEW MODEL
+// ============================================
+
+model Review {
+  id          String       @id @default(cuid())
+  productId   String
+  userId      String
+  
+  // Review content
+  rating      Int          // 1-5
+  title       String?
+  comment     String       @db.Text
+  
+  // Status
+  status      ReviewStatus @default(PENDING)
+  
+  // Verification
+  isVerified  Boolean      @default(false) // Verified purchase
+  
+  // Admin moderation
+  moderatedBy String?
+  moderatedAt DateTime?
+  moderationNote String?
+  
+  // Helpful votes
+  helpfulCount    Int      @default(0)
+  notHelpfulCount Int      @default(0)
+  
+  // Relations
+  product     Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id])
+  
+  // Timestamps
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  
+  @@unique([productId, userId])
+  @@index([productId])
+  @@index([userId])
+  @@index([status])
+  @@index([rating])
+  @@map("reviews")
+}
+
+// ============================================
+// BLOG POST MODEL
+// ============================================
+
+model BlogPost {
+  id              String         @id @default(cuid())
+  title           String
+  slug            String         @unique
+  excerpt         String?
+  content         String         @db.Text
+  
+  // Media
+  featuredImage   String?
+  featuredImageAlt String?
+  
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+  keywords        String[]
+  
+  // Author
+  authorId        String
+  authorName      String
+  authorImage     String?
+  
+  // Category
+  categoryId      String?
+  category        Category?      @relation(fields: [categoryId], references: [id])
+  
+  // Status
+  status          BlogPostStatus @default(DRAFT)
+  
+  // Stats
+  viewCount       Int            @default(0)
+  readTime        Int?           // In minutes
+  
+  // Display
+  isFeatured      Boolean        @default(false)
+  order           Int            @default(0)
+  
+  // Timestamps
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  publishedAt     DateTime?
+  scheduledFor    DateTime?
+  
+  // Relations
+  tags            BlogPostTag[]
+  
+  @@index([slug])
+  @@index([authorId])
+  @@index([categoryId])
+  @@index([status])
+  @@index([publishedAt])
+  @@map("blog_posts")
+}
+
+model BlogPostTag {
+  blogPostId String
+  tagId      String
+  
+  blogPost   BlogPost @relation(fields: [blogPostId], references: [id], onDelete: Cascade)
+  tag        Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  
+  @@id([blogPostId, tagId])
+  @@map("blog_post_tags")
+}
+
+// ============================================
+// LICENSE MODEL (Future feature)
+// ============================================
+
+model License {
+  id              String      @id @default(cuid())
+  productId       String
+  userId          String
+  orderId         String
+  
+  // License details
+  licenseKey      String      @unique
+  licenseType     LicenseType
+  
+  // Validity
+  isActive        Boolean     @default(true)
+  expiresAt       DateTime?
+  
+  // Usage limits
+  usageLimit      Int?
+  usageCount      Int         @default(0)
+  
+  // Metadata
+  metadata        Json?
+  
+  // Timestamps
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  activatedAt     DateTime?
+  revokedAt       DateTime?
+  
+  @@index([licenseKey])
+  @@index([userId])
+  @@index([productId])
+  @@map("licenses")
+}
+
+// ============================================
+// ANALYTICS & TRACKING
+// ============================================
+
+model ProductView {
+  id          String   @id @default(cuid())
+  productId   String
+  userId      String?
+  
+  // Tracking
+  ipAddress   String?
+  userAgent   String?
+  referer     String?
+  
+  createdAt   DateTime @default(now())
+  
+  @@index([productId])
+  @@index([createdAt])
+  @@map("product_views")
+}
+
+// ============================================
+// SETTINGS MODEL
+// ============================================
+
+model Setting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String   @db.Text
+  
+  // Metadata
+  type      String?  // string, number, boolean, json
+  group     String?  // general, payments, email, etc.
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([key])
+  @@index([group])
+  @@map("settings")
+}
+
+// ============================================
+// COUPON MODEL (Future feature)
+// ============================================
+
+model Coupon {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  description     String?
+  
+  // Discount
+  discountType    String   // percentage, fixed
+  discountValue   Decimal  @db.Decimal(10, 2)
+  
+  // Validity
+  isActive        Boolean  @default(true)
+  validFrom       DateTime
+  validUntil      DateTime?
+  
+  // Usage limits
+  usageLimit      Int?
+  usageCount      Int      @default(0)
+  
+  // Conditions
+  minPurchase     Decimal? @db.Decimal(10, 2)
+  maxDiscount     Decimal? @db.Decimal(10, 2)
+  
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@index([code])
+  @@index([isActive])
+  @@map("coupons")
+}
